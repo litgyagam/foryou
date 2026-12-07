@@ -1,0 +1,475 @@
+:root {
+  --bg-deep: #0b081a;
+  --bg-top: #120d2b;
+  --bg-mid: #1d1442;
+  --bg-low: #2b1957;
+  --neon-pink: #ff5ca8;
+  --neon-cyan: #5ce1ff;
+  --neon-violet: #b678ff;
+  --text-soft: rgba(246, 238, 255, 0.88);
+  --font-pixel: 'Silkscreen', 'Courier New', monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg-deep);
+  font-family: var(--font-pixel);
+  color: var(--text-soft);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+.phone-shell {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(182, 120, 255, 0.16), transparent 55%),
+    radial-gradient(circle at 75% 75%, rgba(255, 92, 168, 0.14), transparent 55%),
+    #080614;
+}
+
+.garden-stage {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  height: 100%;
+  height: 100dvh;
+  max-height: 932px;
+  overflow: hidden;
+  cursor: pointer;
+  background: linear-gradient(
+    180deg,
+    var(--bg-top) 0%,
+    var(--bg-mid) 52%,
+    var(--bg-low) 84%,
+    #1c1138 100%
+  );
+}
+
+@media (min-width: 480px) and (min-height: 700px) {
+  .garden-stage {
+    height: min(94dvh, 850px);
+    border-radius: 22px;
+    box-shadow:
+      0 0 0 1px rgba(182, 120, 255, 0.28),
+      0 0 42px rgba(160, 88, 255, 0.22),
+      0 24px 64px rgba(0, 0, 0, 0.72);
+  }
+}
+
+#glowCanvas,
+#pixelCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+#glowCanvas {
+  z-index: 1;
+}
+
+#pixelCanvas {
+  z-index: 2;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Ultra-minimal corner buttons */
+.corner-controls {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  gap: 8px;
+}
+
+.minimal-btn {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 14, 44, 0.42);
+  border: 1px solid rgba(214, 178, 255, 0.28);
+  color: rgba(246, 238, 255, 0.82);
+  font-family: var(--font-pixel);
+  font-size: 15px;
+  line-height: 1;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition: opacity 0.35s ease, transform 0.15s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.minimal-btn:active {
+  transform: scale(0.92);
+}
+
+.minimal-btn:hover {
+  border-color: rgba(255, 140, 205, 0.65);
+  box-shadow: 0 0 12px rgba(255, 92, 168, 0.32);
+}
+
+.minimal-btn.muted {
+  opacity: 0.45;
+}
+
+.minimal-btn.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.85);
+}
+
+/* Pure floating neon percentage & guide (no background box) */
+.status-whisper {
+  position: absolute;
+  top: calc(18px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%) translateY(0);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+
+.status-whisper.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-8px);
+}
+
+.whisper-percent {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: rgba(255, 245, 255, 0.95);
+  text-shadow:
+    0 0 10px rgba(255, 92, 168, 0.8),
+    0 0 22px rgba(182, 110, 255, 0.55);
+  transition: color 0.3s ease, text-shadow 0.3s ease;
+}
+
+.whisper-label {
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: rgba(236, 224, 255, 0.78);
+  text-shadow:
+    0 0 8px rgba(140, 100, 255, 0.65),
+    0 1px 4px rgba(8, 4, 20, 0.9);
+}
+
+.status-whisper.bloom-ready .whisper-percent {
+  color: #a8ffe1;
+  text-shadow:
+    0 0 12px rgba(115, 255, 202, 0.9),
+    0 0 24px rgba(255, 92, 168, 0.55);
+}
+
+.status-whisper.bloom-ready .whisper-label {
+  color: #fff2fb;
+  text-shadow:
+    0 0 10px rgba(255, 92, 168, 0.85),
+    0 1px 4px rgba(8, 4, 20, 0.95);
+}
+
+/* Minimal Hold Prompt */
+.hold-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(86%, 300px);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.hold-prompt.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(10px);
+}
+
+.hold-ring {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 2px solid rgba(255, 168, 218, 0.65);
+  box-shadow:
+    0 0 16px rgba(255, 92, 168, 0.4),
+    inset 0 0 12px rgba(182, 120, 255, 0.3);
+  animation: neonPulse 2s ease-in-out infinite;
+}
+
+.hold-core {
+  width: 10px;
+  height: 10px;
+  background: #ffe0f2;
+  box-shadow:
+    0 0 10px #ff6bb5,
+    0 0 20px #b678ff;
+  animation: coreBeat 2s ease-in-out infinite;
+}
+
+.hold-text {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: rgba(250, 240, 255, 0.9);
+  text-shadow:
+    0 0 10px rgba(255, 92, 168, 0.65),
+    0 0 22px rgba(130, 92, 255, 0.45);
+}
+
+.hold-subtext {
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.4px;
+  color: rgba(226, 214, 255, 0.76);
+  text-shadow: 0 0 8px rgba(130, 92, 255, 0.5);
+}
+
+@keyframes neonPulse {
+  0%, 100% {
+    transform: scale(0.94);
+    border-color: rgba(255, 168, 218, 0.45);
+  }
+  50% {
+    transform: scale(1.06);
+    border-color: rgba(138, 232, 255, 0.88);
+  }
+}
+
+@keyframes coreBeat {
+  0%, 100% {
+    transform: scale(0.85);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
+/* Hairline neon growth progress at very bottom */
+.growth-hairline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 9;
+  background: rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+  transition: opacity 0.8s ease;
+}
+
+.growth-hairline.complete {
+  opacity: 0;
+}
+
+.growth-hairline-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #5ce1ff, #b678ff, #ff5ca8, #ffd166);
+  box-shadow: 0 0 10px rgba(255, 92, 168, 0.85);
+}
+
+/* =========================================================
+   Floating Neon Pixel-Polaroid Photos
+   ========================================================= */
+.photo-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.floating-photo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 112px;
+  padding: 6px 6px 10px;
+  background: rgba(20, 14, 42, 0.82);
+  border: 2px solid var(--card-border, rgba(255, 138, 200, 0.82));
+  box-shadow:
+    0 0 18px var(--card-glow, rgba(255, 92, 168, 0.45)),
+    0 10px 26px rgba(6, 3, 18, 0.65),
+    inset 0 0 10px rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+  cursor: pointer;
+  will-change: transform, opacity;
+  transition: opacity 0.45s ease, box-shadow 0.25s ease;
+  touch-action: none;
+}
+
+/* Subtle pixel corner accents on Polaroid frame */
+.floating-photo::before,
+.floating-photo::after {
+  content: '';
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  background: var(--card-border, #ffb3dc);
+  box-shadow: 0 0 6px var(--card-border, #ff78c4);
+}
+
+.floating-photo::before {
+  top: 2px;
+  left: 2px;
+}
+
+.floating-photo::after {
+  bottom: 2px;
+  right: 2px;
+}
+
+.floating-photo.dragging {
+  z-index: 25 !important;
+  box-shadow:
+    0 0 28px var(--card-glow, rgba(255, 92, 168, 0.78)),
+    0 16px 34px rgba(0, 0, 0, 0.75);
+}
+
+.floating-photo.fading-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.floating-photo-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  background: #1a1238;
+}
+
+.floating-photo-caption {
+  margin-top: 6px;
+  font-size: 8px;
+  letter-spacing: 0.7px;
+  text-align: center;
+  color: rgba(250, 240, 255, 0.88);
+  text-shadow: 0 0 8px var(--card-glow, rgba(255, 92, 168, 0.6));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Lightbox Zoom Overlay */
+.photo-lightbox {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(10, 7, 24, 0.74);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+
+.photo-lightbox.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lightbox-card {
+  position: relative;
+  width: min(86%, 310px);
+  padding: 12px 12px 16px;
+  background: rgba(22, 16, 48, 0.94);
+  border: 2px solid var(--card-border, rgba(255, 148, 210, 0.88));
+  box-shadow:
+    0 0 36px var(--card-glow, rgba(255, 92, 168, 0.5)),
+    0 20px 50px rgba(0, 0, 0, 0.78);
+  transform: scale(1);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.photo-lightbox.hidden .lightbox-card {
+  transform: scale(0.84);
+}
+
+.lightbox-close {
+  position: absolute;
+  top: -13px;
+  right: -13px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  background: #1a1238;
+  border: 2px solid var(--card-border, #ff99d6);
+  color: #fff2fb;
+  font-family: var(--font-pixel);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 0 12px var(--card-glow, rgba(255, 92, 168, 0.55));
+}
+
+.lightbox-img-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #130e2b;
+}
+
+.lightbox-img-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lightbox-caption {
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-align: center;
+  color: rgba(252, 244, 255, 0.92);
+  text-shadow: 0 0 10px var(--card-glow, rgba(255, 92, 168, 0.65));
+}

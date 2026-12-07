@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#120d29" />
+  <title>Neon Tulip Garden</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="phone-shell">
+    <main class="garden-stage" id="gardenStage" aria-label="Tahan layar untuk menumbuhkan dan memekarkan taman bunga tulip">
+      <!-- Soft luminous neon ambient glow layer -->
+      <canvas id="glowCanvas"></canvas>
+
+      <!-- Crisp pixel-art rendering layer -->
+      <canvas id="pixelCanvas"></canvas>
+
+      <!-- Floating released photos layer -->
+      <div class="photo-layer" id="photoLayer" aria-live="polite"></div>
+
+      <!-- Photo zoom lightbox overlay -->
+      <div class="photo-lightbox hidden" id="photoLightbox" role="dialog" aria-modal="true" aria-label="Pratinjau foto">
+        <div class="lightbox-card" id="lightboxCard">
+          <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Tutup foto">×</button>
+          <div class="lightbox-img-wrap">
+            <img id="lightboxImg" src="" alt="Foto kenangan" />
+          </div>
+          <p class="lightbox-caption" id="lightboxCaption"></p>
+        </div>
+      </div>
+
+      <!-- Ultra-minimal corner controls -->
+      <div class="corner-controls">
+        <button class="minimal-btn" id="btnSound" type="button" aria-label="Suara" title="Suara">
+          <span id="soundIcon">♪</span>
+        </button>
+        <button class="minimal-btn hidden" id="btnReset" type="button" aria-label="Ulang dari awal" title="Ulang">
+          <span>↺</span>
+        </button>
+      </div>
+
+      <!-- Minimal neon percentage & guide (no background box) -->
+      <div class="status-whisper hidden" id="statusWhisper" aria-live="polite">
+        <span class="whisper-percent" id="whisperPercent">0%</span>
+        <span class="whisper-label" id="whisperText">tahan sampai 100%</span>
+      </div>
+
+      <!-- Minimal initial hold prompt (fades out once holding) -->
+      <div class="hold-prompt" id="holdPrompt" aria-live="polite">
+        <div class="hold-ring">
+          <span class="hold-core"></span>
+        </div>
+        <span class="hold-text" id="holdText">TAHAN LAYAR</span>
+        <span class="hold-subtext" id="holdSubtext">tahan sampai 100% mekar</span>
+      </div>
+
+      <!-- Hairline neon growth bar at the very bottom edge -->
+      <div class="growth-hairline" id="growthHairline" aria-hidden="true">
+        <div class="growth-hairline-fill" id="growthHairlineFill"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="sprites.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

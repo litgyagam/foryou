@@ -85,6 +85,80 @@
   const HALF_BUF = BUF_SIZE >> 1;
   const pixelBuf = new Uint8Array(BUF_SIZE * BUF_SIZE);
 
+  // Convert hex color '#rrggbb' to packed little-endian ABGR uint32 for ultra-fast ImageData writes
+  function hexToU32(hex) {
+    const v = parseInt(hex.slice(1), 16);
+    const r = (v >> 16) & 255;
+    const g = (v >> 8) & 255;
+    const b = v & 255;
+    return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+  }
+
+  // Precompute packed RGBA uint32 LUTs for each palette + stem layer once at load
+  const PALETTE_U32 = TULIP_PALETTES.map((p) => ({
+    outline: hexToU32(p.outline),
+    pDark: hexToU32(p.pDark),
+    pMid: hexToU32(p.pMid),
+    pLight: hexToU32(p.pLight),
+    pSpec: hexToU32(p.pSpec),
+    core: hexToU32(p.core),
+  }));
+  const STEM_U32 = STEM_LAYERS.map((s) => ({
+    outline: hexToU32(s.outline),
+    dark: hexToU32(s.dark),
+    mid: hexToU32(s.mid),
+    light: hexToU32(s.light),
+  }));
+
+  // Reusable per-layer stem/leaf framebuffer (eliminates 22,000+ fillRect calls per frame!)
+  let layerCanvas = null;
+  let layerCtx = null;
+  let layerImgData = null;
+  let layerU32 = null;
+  let layerW = 0;
+  let layerH = 0;
+
+  function ensureLayerBuffer(vw, vh) {
+    if (typeof document === 'undefined') return false;
+    if (layerCanvas && layerW === vw && layerH === vh) return true;
+    layerCanvas = document.createElement('canvas');
+    layerCanvas.width = vw;
+    layerCanvas.height = vh;
+    layerCtx = layerCanvas.getContext('2d');
+    layerImgData = layerCtx.createImageData(vw, vh);
+    layerU32 = new Uint32Array(layerImgData.data.buffer);
+    layerW = vw;
+    layerH = vh;
+    return true;
+  }
+
+  // Cached horizon meadow silhouette canvas
+  let hillCanvas = null;
+  let hillW = 0;
+  let hillBright = false;
+
+  function ensureHillCanvas(vw, bright) {
+    if (typeof document === 'undefined') return null;
+    if (hillCanvas && hillW === vw && hillBright === bright) return hillCanvas;
+    const h = 24;
+    hillCanvas = document.createElement('canvas');
+    hillCanvas.width = vw;
+    hillCanvas.height = h;
+    const hctx = hillCanvas.getContext('2d');
+    const rim = bright ? 'rgba(94, 245, 197, 0.28)' : 'rgba(182, 120, 255, 0.22)';
+    for (let x = 0; x < vw; x++) {
+      const hill = Math.round(Math.sin(x * 0.045 + 0.8) * 3 + Math.cos(x * 0.09) * 1.5);
+      const hy = 10 - hill;
+      hctx.fillStyle = rim;
+      hctx.fillRect(x, hy, 1, 1);
+      hctx.fillStyle = '#130e2b';
+      hctx.fillRect(x, hy + 1, 1, h - hy);
+    }
+    hillW = vw;
+    hillBright = bright;
+    return hillCanvas;
+  }
+
   // Pixel butterfly (2 wing-flap frames, 9x7)
   const BUTTERFLY_FRAMES = [
     [
@@ -204,6 +278,12 @@
           shedProgress: 0,
           // Audio bloom chime trigger flag
           chimePlayed: false,
+          // Offscreen cached tulip head canvas (huge mobile perf boost!)
+          _headCanvas: null,
+          _headCtx: null,
+          _headImgData: null,
+          _headU32: null,
+          _headKey: '',
           // Computed each frame for glow canvas & touch interaction
           tipX: baseX,
           tipY: groundY,
@@ -247,57 +327,126 @@
       ctx.fillRect(sx - 8, sy - 3, 3, 1);
     }
 
-    // Soft glowing dark-indigo silhouette meadow horizon at very bottom
-    const horizonY = vh - 14;
-    for (let x = 0; x < vw; x++) {
-      const hill = Math.round(Math.sin(x * 0.045 + 0.8) * 3 + Math.cos(x * 0.09) * 1.5);
-      const hy = horizonY - hill;
-      // Subtle luminous teal-violet rim pixel on hill crest
-      ctx.fillStyle = progress > 0.05 ? 'rgba(94, 245, 197, 0.28)' : 'rgba(182, 120, 255, 0.22)';
-      ctx.fillRect(x, hy, 1, 1);
-      ctx.fillStyle = '#130e2b';
-      ctx.fillRect(x, hy + 1, 1, vh - hy);
+    // Cached glowing dark-indigo meadow horizon silhouette (1 drawImage instead of 320 fillRects!)
+    const hc = ensureHillCanvas(vw, progress > 0.05);
+    if (hc) {
+      ctx.drawImage(hc, 0, vh - 24);
+    } else {
+      const horizonY = vh - 14;
+      for (let x = 0; x < vw; x++) {
+        const hill = Math.round(Math.sin(x * 0.045 + 0.8) * 3 + Math.cos(x * 0.09) * 1.5);
+        const hy = horizonY - hill;
+        ctx.fillStyle = progress > 0.05 ? 'rgba(94, 245, 197, 0.28)' : 'rgba(182, 120, 255, 0.22)';
+        ctx.fillRect(x, hy, 1, 1);
+        ctx.fillStyle = '#130e2b';
+        ctx.fillRect(x, hy + 1, 1, vh - hy);
+      }
     }
 
     // Tiny swaying neon grass blades along the bottom ground
     const bladeSway = Math.round(Math.sin(time * 2.1));
+    ctx.fillStyle = '#185e5a';
     for (let x = 3; x < vw - 2; x += 6) {
       const gy = vh - 4 - ((x * 5) % 4);
-      ctx.fillStyle = '#185e5a';
       ctx.fillRect(x, gy - 2, 1, 3);
-      ctx.fillStyle = '#38d9a9';
+    }
+    ctx.fillStyle = '#38d9a9';
+    for (let x = 3; x < vw - 2; x += 6) {
+      const gy = vh - 4 - ((x * 5) % 4);
       ctx.fillRect(x + bladeSway, gy - 3, 1, 1);
+    }
+  }
+
+  // Ultra-fast pixel plotting of a curved tulip leaf directly into Uint32Array framebuffer
+  function plotLeafU32(u32, vw, vh, startX, startY, length, side, curveH, sc) {
+    if (length < 2) return;
+    const steps = Math.max(5, Math.ceil(length * 0.95));
+    let lastPx = -9999;
+    let lastPy = -9999;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const px = Math.round(startX + side * (Math.pow(t, 1.15) * length * 0.56));
+      const py = Math.round(startY - Math.sin(t * Math.PI * 0.62) * curveH);
+      if (px === lastPx && py === lastPy) continue;
+      lastPx = px;
+      lastPy = py;
+      if (py < 0 || py >= vh) continue;
+
+      const rowOff = py * vw;
+      const halfThick = Math.max(0, Math.round(Math.sin(Math.pow(t, 0.65) * Math.PI) * 2.1));
+      if (halfThick === 0) {
+        if (px >= 0 && px < vw) u32[rowOff + px] = sc.light;
+        continue;
+      }
+
+      const x0 = Math.max(0, px - halfThick);
+      const x1 = Math.min(vw - 1, px + halfThick);
+      for (let x = x0; x <= x1; x++) u32[rowOff + x] = sc.mid;
+
+      const lightX = px + halfThick * side;
+      if (lightX >= 0 && lightX < vw && t > 0.25) u32[rowOff + lightX] = sc.light;
+      const darkX = px - halfThick * side;
+      if (darkX >= 0 && darkX < vw) u32[rowOff + darkX] = sc.dark;
+      if (i < steps - 1) {
+        const outX = px - side * (halfThick + 1);
+        if (outX >= 0 && outX < vw) u32[rowOff + outX] = sc.outline;
+      }
+    }
+  }
+
+  // Ultra-fast pixel plotting of a curved bezier stem directly into Uint32Array framebuffer
+  function plotStemU32(u32, vw, vh, p0x, p0y, p1x, p1y, p2x, p2y, curH, sc) {
+    const steps = Math.max(4, Math.ceil(curH * 0.95));
+    let lastSx = -9999;
+    let lastSy = -9999;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const inv = 1 - t;
+      const px = Math.round(inv * inv * p0x + 2 * inv * t * p1x + t * t * p2x);
+      const py = Math.round(inv * inv * p0y + 2 * inv * t * p1y + t * t * p2y);
+      if (px === lastSx && py === lastSy) continue;
+      lastSx = px;
+      lastSy = py;
+      if (py < 0 || py >= vh) continue;
+
+      const rowOff = py * vw;
+      if (px + 1 >= 0 && px + 1 < vw) u32[rowOff + px + 1] = sc.dark;
+      if (px >= 0 && px < vw) u32[rowOff + px] = sc.mid;
+      if (t > 0.15 && px - 1 >= 0 && px - 1 < vw) u32[rowOff + px - 1] = sc.light;
     }
   }
 
   // Draw a crisp curved pixel tulip leaf growing smoothly from the lower stem
   function drawPixelLeaf(ctx, startX, startY, length, side, curveH, stemColors) {
     if (length < 2) return;
-    const steps = Math.max(6, Math.ceil(length * 1.6));
+    const steps = Math.max(5, Math.ceil(length * 0.95));
+    let lastPx = -9999;
+    let lastPy = -9999;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      // Graceful outward-and-upward sword-leaf arc
       const lx = startX + side * (Math.pow(t, 1.15) * length * 0.56);
       const ly = startY - Math.sin(t * Math.PI * 0.62) * curveH;
-      // Sword-leaf thickness: widest near lower-middle, tapering to sharp 1px tip
-      const halfThick = Math.max(0, Math.round(Math.sin(Math.pow(t, 0.65) * Math.PI) * 2.1));
       const px = Math.round(lx);
       const py = Math.round(ly);
+      if (px === lastPx && py === lastPy) continue;
+      lastPx = px;
+      lastPy = py;
 
-      // Fill leaf cross-section with crisp dark edge + emerald mid + glowing mint upper edge
-      for (let w = -halfThick; w <= halfThick; w++) {
-        const cx = px + w;
-        if (w === halfThick * side) {
-          ctx.fillStyle = t > 0.25 ? stemColors.light : stemColors.mid;
-        } else if (w === -halfThick * side) {
-          ctx.fillStyle = stemColors.dark;
-        } else {
-          ctx.fillStyle = stemColors.mid;
-        }
-        ctx.fillRect(cx, py, 1, 1);
+      const halfThick = Math.max(0, Math.round(Math.sin(Math.pow(t, 0.65) * Math.PI) * 2.1));
+      if (halfThick === 0) {
+        ctx.fillStyle = stemColors.light;
+        ctx.fillRect(px, py, 1, 1);
+        continue;
       }
-      // Subtle lower dark edge pixel
-      if (halfThick >= 1 && i < steps - 1) {
+
+      // Batched horizontal fill instead of pixel-by-pixel loop
+      ctx.fillStyle = stemColors.mid;
+      ctx.fillRect(px - halfThick, py, halfThick * 2 + 1, 1);
+      ctx.fillStyle = t > 0.25 ? stemColors.light : stemColors.mid;
+      ctx.fillRect(px + halfThick * side, py, 1, 1);
+      ctx.fillStyle = stemColors.dark;
+      ctx.fillRect(px - halfThick * side, py, 1, 1);
+      if (i < steps - 1) {
         ctx.fillStyle = stemColors.outline;
         ctx.fillRect(px - side * (halfThick + 1), py, 1, 1);
       }
@@ -350,38 +499,55 @@
     }
   }
 
-  // Render a crisp, smoothly opening procedural pixel-art tulip head at (tipX, tipY)
-  function drawPixelTulipHead(ctx, tipX, tipY, tiltAngle, budScale, openAmt, palette, stemColors, shedProgress = 0) {
+  // Render a crisp, smoothly opening procedural pixel-art tulip head using cached ImageData
+  function drawPixelTulipHead(ctx, tulip, tipX, tipY, tiltAngle, budScale, openAmt) {
+    const shedProgress = tulip.shedProgress;
     if (budScale <= 0.04 || shedProgress >= 0.99) return;
-
-    pixelBuf.fill(0);
 
     const cx = HALF_BUF;
     const baseY = BUF_SIZE - 8;
+    const drawX = Math.round(tipX - cx);
+    const drawY = Math.round(tipY - baseY);
+
+    // Quantize visual parameters to discrete pixel-noticeable steps so unchanged frames reuse cache!
+    const qTilt = Math.round(tiltAngle * 14) / 14;
+    const qBud = Math.round(budScale * 24) / 24;
+    const qOpen = Math.round(openAmt * 22) / 22;
+    const qShed = shedProgress > 0 ? Math.round(shedProgress * 16) / 16 : 0;
+    const cacheKey = `${qTilt}|${qBud}|${qOpen}|${qShed}`;
+
+    // Use offscreen canvas cache when running in browser (fallback to direct fillRect in Node tests)
+    const canCache = typeof document !== 'undefined';
+
+    if (canCache && tulip._headCanvas && tulip._headKey === cacheKey) {
+      ctx.drawImage(tulip._headCanvas, drawX, drawY);
+      return;
+    }
+
+    pixelBuf.fill(0);
 
     // When shedding, petals open wider and shrink/dissolve cleanly into falling petals
-    const shedShrink = 1 - shedProgress * 0.65;
-    const shedSpread = shedProgress * 0.48;
+    const shedShrink = 1 - qShed * 0.65;
+    const shedSpread = qShed * 0.48;
 
-    // Dimensions scale smoothly with budScale & openAmt
-    const petalH = (5.5 + budScale * 11.2) * (1 + openAmt * 0.06) * shedShrink;
-    const petalW = (2.2 + budScale * 4.1) * (1 + openAmt * 0.14) * shedShrink;
-    const greenBlend = clamp(1 - budScale * 1.45, 0, 1);
+    const petalH = (5.5 + qBud * 11.2) * (1 + qOpen * 0.06) * shedShrink;
+    const petalW = (2.2 + qBud * 4.1) * (1 + qOpen * 0.14) * shedShrink;
+    const greenBlend = clamp(1 - qBud * 1.45, 0, 1);
 
-    // 1. Back inner crown petals (form soft tulip goblet crown peeking from behind)
-    const backSpread = 0.06 + openAmt * 0.17 + shedSpread * 0.6;
-    stampTulipPetal(cx, baseY - 1.5, petalW * 0.76, petalH * 1.03, tiltAngle - backSpread, 1, 2, 2, 0, greenBlend);
-    stampTulipPetal(cx, baseY - 1.5, petalW * 0.76, petalH * 1.03, tiltAngle + backSpread, 1, 2, 2, 0, greenBlend);
+    // 1. Back inner crown petals
+    const backSpread = 0.06 + qOpen * 0.17 + shedSpread * 0.6;
+    stampTulipPetal(cx, baseY - 1.5, petalW * 0.76, petalH * 1.03, qTilt - backSpread, 1, 2, 2, 0, greenBlend);
+    stampTulipPetal(cx, baseY - 1.5, petalW * 0.76, petalH * 1.03, qTilt + backSpread, 1, 2, 2, 0, greenBlend);
 
-    // 2. Warm luminous glowing neon heart peeking inside the open tulip goblet!
-    if (openAmt > 0.24 && shedProgress < 0.7) {
-      const coreScale = smoothstep(0.24, 0.95, openAmt) * (1 - shedProgress);
+    // 2. Warm luminous glowing neon heart peeking inside the open tulip goblet
+    if (qOpen > 0.24 && qShed < 0.7) {
+      const coreScale = smoothstep(0.24, 0.95, qOpen) * (1 - qShed);
       stampTulipPetal(
         cx,
         baseY - 2.5,
         petalW * 0.58 * coreScale,
         petalH * (0.94 * coreScale),
-        tiltAngle,
+        qTilt,
         3,
         3,
         3,
@@ -390,15 +556,15 @@
       );
     }
 
-    // 3. Left & right outer sweeping tulip petals (smoothly unfurl outward!)
-    const sideSpread = 0.10 + openAmt * 0.36 + shedSpread;
-    const sideShiftX = openAmt * 1.45 + shedProgress * 4.5;
+    // 3. Left & right outer sweeping tulip petals
+    const sideSpread = 0.10 + qOpen * 0.36 + shedSpread;
+    const sideShiftX = qOpen * 1.45 + qShed * 4.5;
     stampTulipPetal(
       cx - sideShiftX,
-      baseY + shedProgress * 2.5,
+      baseY + qShed * 2.5,
       petalW * 0.92,
       petalH * 0.98,
-      tiltAngle - sideSpread,
+      qTilt - sideSpread,
       4,
       5,
       6,
@@ -407,10 +573,10 @@
     );
     stampTulipPetal(
       cx + sideShiftX,
-      baseY + shedProgress * 2.5,
+      baseY + qShed * 2.5,
       petalW * 0.92,
       petalH * 0.98,
-      tiltAngle + sideSpread,
+      qTilt + sideSpread,
       4,
       5,
       6,
@@ -418,55 +584,111 @@
       greenBlend
     );
 
-    // 4. Front center tulip cup petal (with crisp edge-crease separation!)
+    // 4. Front center tulip cup petal
     stampTulipPetal(
       cx,
-      baseY + 0.5 + shedProgress * 3.0,
-      petalW * (0.94 + openAmt * 0.10),
-      petalH * (0.92 - openAmt * 0.09),
-      tiltAngle,
+      baseY + 0.5 + qShed * 3.0,
+      petalW * (0.94 + qOpen * 0.10),
+      petalH * (0.92 - qOpen * 0.09),
+      qTilt,
       7,
       8,
       9,
       10,
       greenBlend,
-      openAmt > 0.2
+      qOpen > 0.2
     );
 
-    // Ordered pixel-dither dissolve when shedding!
-    if (shedProgress > 0.08) {
+    // Ordered pixel-dither dissolve when shedding
+    if (qShed > 0.08) {
       for (let y = 1; y < BUF_SIZE - 1; y++) {
         const rowOff = y * BUF_SIZE;
         for (let x = 1; x < BUF_SIZE - 1; x++) {
           if (!pixelBuf[rowOff + x]) continue;
           const bayer = (((x & 1) << 1) | (y & 1)) * 0.22 + (((x + y) & 3) * 0.04);
-          if (shedProgress > bayer + 0.12) {
+          if (qShed > bayer + 0.12) {
             pixelBuf[rowOff + x] = 0;
           }
         }
       }
     }
 
-    // Palette lookup table for buffer codes
+    if (canCache) {
+      if (!tulip._headCanvas) {
+        const c = document.createElement('canvas');
+        c.width = BUF_SIZE;
+        c.height = BUF_SIZE;
+        const cCtx = c.getContext('2d');
+        const imgData = cCtx.createImageData(BUF_SIZE, BUF_SIZE);
+        tulip._headCanvas = c;
+        tulip._headCtx = cCtx;
+        tulip._headImgData = imgData;
+        tulip._headU32 = new Uint32Array(imgData.data.buffer);
+      }
+
+      const u32 = tulip._headU32;
+      u32.fill(0);
+
+      const pu = PALETTE_U32[tulip.paletteIdx];
+      const stemU32 = STEM_U32[tulip.layer].mid;
+      const lutU32 = [
+        0,
+        pu.pDark,
+        pu.pMid,
+        pu.core,
+        pu.pDark,
+        pu.pMid,
+        pu.pLight,
+        pu.pDark,
+        pu.pMid,
+        pu.pLight,
+        pu.pSpec,
+        stemU32,
+      ];
+      const outlineU32 = pu.outline;
+
+      // Single fast pass into ImageData: write shaded pixels + crisp 1px outline!
+      for (let y = 1; y < BUF_SIZE - 1; y++) {
+        const rowOff = y * BUF_SIZE;
+        for (let x = 1; x < BUF_SIZE - 1; x++) {
+          const idx = rowOff + x;
+          const code = pixelBuf[idx];
+          if (code) {
+            u32[idx] = lutU32[code];
+          } else if (
+            pixelBuf[idx - 1] ||
+            pixelBuf[idx + 1] ||
+            pixelBuf[idx - BUF_SIZE] ||
+            pixelBuf[idx + BUF_SIZE]
+          ) {
+            u32[idx] = outlineU32;
+          }
+        }
+      }
+
+      tulip._headCtx.putImageData(tulip._headImgData, 0, 0);
+      tulip._headKey = cacheKey;
+      ctx.drawImage(tulip._headCanvas, drawX, drawY);
+      return;
+    }
+
+    // Fallback for non-DOM test environments
+    const palette = tulip.palette;
+    const stemColors = STEM_LAYERS[tulip.layer];
     const colorLUT = [
       null,
-      palette.pDark,   // 1: back shadow
-      palette.pMid,    // 2: back mid
-      palette.core,    // 3: warm luminous cup heart
-      palette.pDark,   // 4: side shadow
-      palette.pMid,    // 5: side mid
-      palette.pLight,  // 6: side highlight
-      palette.pDark,   // 7: front shadow
-      palette.pMid,    // 8: front mid
-      palette.pLight,  // 9: front highlight
-      palette.pSpec,   // 10: neon specular tip
-      stemColors.mid,  // 11: bud calyx green
+      palette.pDark,
+      palette.pMid,
+      palette.core,
+      palette.pDark,
+      palette.pMid,
+      palette.pLight,
+      palette.pDark,
+      palette.pMid,
+      palette.pLight,
+      palette.pSpec,
+      stemColors.mid,
     ];
-
-    const drawX = Math.round(tipX - cx);
-    const drawY = Math.round(tipY - baseY);
-
-    // Pass 1: Crisp 1px deep jewel-indigo outline around the tulip silhouette
     ctx.fillStyle = palette.outline;
     for (let y = 1; y < BUF_SIZE - 1; y++) {
       const rowOff = y * BUF_SIZE;
@@ -482,8 +704,6 @@
         }
       }
     }
-
-    // Pass 2: Shaded neon tulip pixels
     for (let y = 1; y < BUF_SIZE - 1; y++) {
       const rowOff = y * BUF_SIZE;
       for (let x = 1; x < BUF_SIZE - 1; x++) {
@@ -553,8 +773,10 @@
       drawPixelLeaf(ctx, leafBase2X, leafBase2Y, leafLen2, tulip.leafDir, leafLen2 * 0.85, stemColors);
     }
 
-    // Draw smooth pixel bezier stem (2-3px shaded pixel stem)
-    const steps = Math.max(4, Math.ceil(curH * 1.4));
+    // Draw smooth pixel bezier stem (deduplicated integer pixels -> much faster on mobile!)
+    const steps = Math.max(4, Math.ceil(curH * 0.95));
+    let lastSx = -9999;
+    let lastSy = -9999;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const inv = 1 - t;
@@ -562,8 +784,10 @@
       const sy = inv * inv * p0y + 2 * inv * t * p1y + t * t * p2y;
       const px = Math.round(sx);
       const py = Math.round(sy);
+      if (px === lastSx && py === lastSy) continue;
+      lastSx = px;
+      lastSy = py;
 
-      // Subtle dark outline + emerald core + luminous mint highlight on left edge
       ctx.fillStyle = stemColors.dark;
       ctx.fillRect(px + 1, py, 1, 1);
       ctx.fillStyle = stemColors.mid;
@@ -588,23 +812,119 @@
 
     // Draw the smoothly blooming (or gracefully shedding) pixel tulip head!
     if (tulip.shedProgress >= 0.99) {
-      // Soft glowing calyx tip left behind after shedding
       ctx.fillStyle = stemColors.light;
       ctx.fillRect(Math.round(p2x) - 1, Math.round(p2y) - 1, 2, 2);
       ctx.fillStyle = tulip.palette.core;
       ctx.fillRect(Math.round(p2x), Math.round(p2y) - 1, 1, 1);
     } else if (budScale > 0.04) {
-      drawPixelTulipHead(
-        ctx,
-        p2x,
-        p2y + 1,
-        tiltAngle,
-        budScale,
-        openAmt,
-        tulip.palette,
-        stemColors,
-        tulip.shedProgress
-      );
+      drawPixelTulipHead(ctx, tulip, p2x, p2y + 1, tiltAngle, budScale, openAmt);
+    }
+  }
+
+  // Ultra-fast batched 3-layer garden renderer (3 putImageData + 28 cached drawImage calls total!)
+  function drawTulipGarden(ctx, tulips, vw, vh, gardenProgress, time, windWave) {
+    if (!ensureLayerBuffer(vw, vh)) {
+      for (const t of tulips) drawTulip(ctx, t, gardenProgress, time, windWave);
+      return;
+    }
+
+    for (let layer = 0; layer < 3; layer++) {
+      layerU32.fill(0);
+      const sc = STEM_U32[layer];
+      const stemColors = STEM_LAYERS[layer];
+      let hasAnyInLayer = false;
+
+      // Pass 1: Plot all stems & leaves for this depth layer directly into Uint32Array
+      for (let i = 0; i < tulips.length; i++) {
+        const tulip = tulips[i];
+        if (tulip.layer !== layer) continue;
+
+        const rawG = (gardenProgress - tulip.startAt) / tulip.growDur;
+        const g = clamp(rawG, 0, 1);
+        tulip.growth = g;
+        if (g <= 0.002) {
+          tulip.openAmt = 0;
+          tulip.tipX = tulip.baseX;
+          tulip.tipY = tulip.baseY;
+          continue;
+        }
+        hasAnyInLayer = true;
+
+        const stemT = smoothstep(0.0, 0.68, g);
+        const leafT = smoothstep(0.14, 0.72, g);
+        const budScale = smoothstep(0.34, 0.76, g) * tulip.headScale;
+        const openAmt = smoothstep(0.54, 1.0, g);
+        tulip.openAmt = openAmt;
+
+        const sway =
+          (Math.sin(time * tulip.swayFreq + tulip.swayPhase) * tulip.swayAmp +
+            windWave * tulip.swayAmp * 0.45 +
+            tulip.pushOffset) *
+          stemT;
+
+        const curH = tulip.maxStemH * stemT;
+        const p0x = tulip.baseX;
+        const p0y = tulip.baseY;
+        const p2x = tulip.baseX + tulip.lean * stemT + sway;
+        const p2y = tulip.baseY - curH;
+        const p1x = tulip.baseX + tulip.lean * 0.32 * stemT + sway * 0.35;
+        const p1y = tulip.baseY - curH * 0.52;
+
+        tulip.tipX = p2x;
+        tulip.tipY = p2y;
+        tulip._budScale = budScale;
+        tulip._tiltAngle = clamp(Math.atan2(p2x - p1x, Math.max(8, p1y - p2y)) * 0.55, -0.32, 0.32);
+
+        if (leafT > 0.05) {
+          const leafBase1Y = p0y - Math.min(curH * 0.20, 10);
+          const leafBase1X = p0x + (p1x - p0x) * 0.16;
+          const leafLen1 = Math.min(54, tulip.maxStemH * tulip.leafHeightL) * leafT;
+          plotLeafU32(layerU32, vw, vh, leafBase1X, leafBase1Y, leafLen1, -tulip.leafDir, leafLen1 * 0.92, sc);
+
+          const leafBase2Y = p0y - Math.min(curH * 0.28, 14);
+          const leafBase2X = p0x + (p1x - p0x) * 0.22;
+          const leafLen2 = Math.min(48, tulip.maxStemH * tulip.leafHeightR) * leafT;
+          plotLeafU32(layerU32, vw, vh, leafBase2X, leafBase2Y, leafLen2, tulip.leafDir, leafLen2 * 0.85, sc);
+        }
+
+        plotStemU32(layerU32, vw, vh, p0x, p0y, p1x, p1y, p2x, p2y, curH, sc);
+
+        // Tiny sprout tip if bud hasn't appeared yet
+        if (budScale <= 0.12 && curH >= 2) {
+          const tx = Math.round(p2x);
+          const ty = Math.round(p2y);
+          for (let dy = -1; dy <= 0; dy++) {
+            for (let dx = -1; dx <= 0; dx++) {
+              const px = tx + dx;
+              const py = ty + dy;
+              if (px >= 0 && px < vw && py >= 0 && py < vh) {
+                layerU32[py * vw + px] = sc.light;
+              }
+            }
+          }
+        }
+      }
+
+      if (!hasAnyInLayer) continue;
+
+      // Blit all stems & leaves for this layer in ONE single drawImage call!
+      layerCtx.putImageData(layerImgData, 0, 0);
+      ctx.drawImage(layerCanvas, 0, 0);
+
+      // Pass 2: Blit cached tulip heads for this layer (1 drawImage per tulip!)
+      for (let i = 0; i < tulips.length; i++) {
+        const tulip = tulips[i];
+        if (tulip.layer !== layer || tulip.growth <= 0.002) continue;
+
+        if (tulip.shedProgress >= 0.99) {
+          ctx.fillStyle = stemColors.light;
+          ctx.fillRect(Math.round(tulip.tipX) - 1, Math.round(tulip.tipY) - 1, 2, 2);
+          ctx.fillStyle = tulip.palette.core;
+          ctx.fillRect(Math.round(tulip.tipX), Math.round(tulip.tipY) - 1, 1, 1);
+        } else if (tulip._budScale > 0.04) {
+          drawPixelTulipHead(ctx, tulip, tulip.tipX, tulip.tipY + 1, tulip._tiltAngle, tulip._budScale, tulip.openAmt);
+        }
+      }
     }
   }
 
@@ -661,6 +981,7 @@
     generateTulipGarden,
     drawBackgroundPixels,
     drawTulip,
+    drawTulipGarden,
     drawFallingPetal,
     drawButterfly,
   };

@@ -4,7 +4,7 @@
     TULIP_PALETTES,
     generateTulipGarden,
     drawBackgroundPixels,
-    drawTulip,
+    drawTulipGarden,
     drawFallingPetal,
     drawButterfly,
   } = window.NeonGarden;
@@ -48,13 +48,69 @@
 
   const VIRTUAL_WIDTH = 160;
   const FULL_GROW_SECONDS = 3.6;
-  const MAX_FLOATING_PHOTOS = 8;
+  const MAX_FLOATING_PHOTOS = 6;
+
+  // Pre-bake reusable soft radial glow stamps once (eliminates 30+ createRadialGradient/frame!)
+  function makeGlowStamp(stops, size = 64) {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const gctx = c.getContext('2d');
+    const r = size / 2;
+    const grad = gctx.createRadialGradient(r, r, 1, r, r, r);
+    for (const [offset, color] of stops) {
+      grad.addColorStop(offset, color);
+    }
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  const GLOW_STAMPS = {
+    palettes: TULIP_PALETTES.map((p) =>
+      makeGlowStamp([
+        [0, p.glow],
+        [1, 'rgba(0, 0, 0, 0)'],
+      ], 48)
+    ),
+    auroraPink: makeGlowStamp([
+      [0, 'rgba(182, 96, 255, 0.95)'],
+      [0.55, 'rgba(255, 78, 168, 0.42)'],
+      [1, 'rgba(18, 13, 43, 0)'],
+    ], 96),
+    auroraCyan: makeGlowStamp([
+      [0, 'rgba(74, 208, 255, 0.85)'],
+      [0.6, 'rgba(130, 108, 255, 0.38)'],
+      [1, 'rgba(18, 13, 43, 0)'],
+    ], 96),
+    auroraMist: makeGlowStamp([
+      [0, 'rgba(74, 245, 198, 0.8)'],
+      [0.5, 'rgba(255, 92, 168, 0.45)'],
+      [1, 'rgba(18, 13, 43, 0)'],
+    ], 96),
+    finger: makeGlowStamp([
+      [0, 'rgba(255, 214, 245, 0.6)'],
+      [0.45, 'rgba(255, 92, 168, 0.3)'],
+      [0.75, 'rgba(92, 225, 255, 0.14)'],
+      [1, 'rgba(0, 0, 0, 0)'],
+    ], 64),
+  };
+
+  // Preload all 5 photos on startup so spawning cards has zero decode stutter on mobile
+  SAMPLE_PHOTOS.forEach((p) => {
+    const preload = new Image();
+    preload.decoding = 'async';
+    preload.src = p.src;
+  });
 
   const state = {
     vw: VIRTUAL_WIDTH,
     vh: 320,
-    gw: 320,
-    gh: 640,
+    gw: 88,
+    gh: 176,
+    stageW: 390,
+    stageH: 844,
+    frameCount: 0,
     time: 0,
     seed: 2026,
     // Smooth hold-to-grow state
@@ -93,6 +149,9 @@
     const rect = stageEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
 
+    state.stageW = rect.width;
+    state.stageH = rect.height;
+
     const aspect = rect.height / rect.width;
     state.vw = VIRTUAL_WIDTH;
     state.vh = Math.max(240, Math.min(380, Math.round(VIRTUAL_WIDTH * aspect)));
@@ -101,8 +160,9 @@
     pixelCanvas.height = state.vh;
     pxCtx.imageSmoothingEnabled = false;
 
-    state.gw = Math.max(180, Math.round(rect.width * 0.6));
-    state.gh = Math.max(300, Math.round(rect.height * 0.6));
+    // Lightweight soft glow canvas (smooth bilinear upscale = 6x faster on mobile!)
+    state.gw = 88;
+    state.gh = Math.max(132, Math.min(210, Math.round(88 * aspect)));
     glowCanvas.width = state.gw;
     glowCanvas.height = state.gh;
 
@@ -193,10 +253,9 @@
   }
 
   function virtualToStagePx(vx, vy) {
-    const rect = stageEl.getBoundingClientRect();
     return {
-      x: (vx / state.vw) * rect.width,
-      y: (vy / state.vh) * rect.height,
+      x: (vx / state.vw) * state.stageW,
+      y: (vy / state.vh) * state.stageH,
     };
   }
 
@@ -334,7 +393,6 @@
 
   function spawnFloatingPhoto(tulip) {
     const photoData = nextSamplePhoto();
-    const stageRect = stageEl.getBoundingClientRect();
     const origin = virtualToStagePx(tulip.tipX, tulip.tipY - 8);
 
     const cardW = 112;
@@ -351,6 +409,7 @@
 
     const img = document.createElement('img');
     img.className = 'floating-photo-img';
+    img.decoding = 'async';
     img.src = photoData.src;
     img.alt = photoData.caption;
     img.draggable = false;
@@ -363,11 +422,11 @@
     el.appendChild(cap);
     photoLayerEl.appendChild(el);
 
-    const startX = Math.max(padX, Math.min(stageRect.width - cardW - padX, origin.x - cardW / 2));
-    const startY = Math.max(padTop, Math.min(stageRect.height - cardH - padBottom, origin.y - cardH / 2));
+    const startX = Math.max(padX, Math.min(state.stageW - cardW - padX, origin.x - cardW / 2));
+    const startY = Math.max(padTop, Math.min(state.stageH - cardH - padBottom, origin.y - cardH / 2));
 
     // Gentle upward-and-sideways float velocity
-    const driftDir = origin.x < stageRect.width * 0.5 ? 1 : -1;
+    const driftDir = origin.x < state.stageW * 0.5 ? 1 : -1;
     const photoObj = {
       el,
       photoData,
@@ -620,13 +679,12 @@
 
   function updateFloatingPhotos(dt) {
     if (state.floatingPhotos.length === 0) return;
-    const stageRect = stageEl.getBoundingClientRect();
     const cardW = 112;
     const cardH = 136;
     const minX = 10;
-    const maxX = Math.max(minX, stageRect.width - cardW - 10);
+    const maxX = Math.max(minX, state.stageW - cardW - 10);
     const minY = 54;
-    const maxY = Math.max(minY, stageRect.height - cardH - 18);
+    const maxY = Math.max(minY, state.stageH - cardH - 18);
 
     for (const p of state.floatingPhotos) {
       // Smooth spring entrance scale (0.14 -> 1.0)
@@ -765,11 +823,10 @@
       }
     }
 
-    // 4. Ambient blooming pollen sparkles
-    if (state.progress > 0.25 && Math.random() < dt * (2.5 + state.progress * 5.0)) {
-      const openTulips = state.tulips.filter((t) => !t.shedding && t.openAmt > 0.35);
-      if (openTulips.length > 0) {
-        const pick = openTulips[Math.floor(Math.random() * openTulips.length)];
+    // 4. Ambient blooming pollen sparkles (zero array allocation per frame!)
+    if (state.progress > 0.25 && state.tulips.length > 0 && Math.random() < dt * (2.5 + state.progress * 4.5)) {
+      const pick = state.tulips[Math.floor(Math.random() * state.tulips.length)];
+      if (!pick.shedding && pick.openAmt > 0.35) {
         spawnSparkle(
           pick.tipX + (Math.random() - 0.5) * 8,
           pick.tipY - 5,
@@ -844,33 +901,26 @@
 
     glowCtx.clearRect(0, 0, gw, gh);
 
-    const auroraIntensity = 0.22 + progress * 0.16;
+    // 1. Pre-baked neon aurora clouds (zero createRadialGradient per frame!)
+    const auroraAlpha = 0.24 + progress * 0.16;
 
+    const r1 = gw * 0.72;
     const ax1 = gw * (0.28 + Math.sin(time * 0.35) * 0.1);
     const ay1 = gh * (0.24 + Math.cos(time * 0.28) * 0.05);
-    const g1 = glowCtx.createRadialGradient(ax1, ay1, 4, ax1, ay1, gw * 0.72);
-    g1.addColorStop(0, `rgba(182, 96, 255, ${auroraIntensity})`);
-    g1.addColorStop(0.55, `rgba(255, 78, 168, ${auroraIntensity * 0.45})`);
-    g1.addColorStop(1, 'rgba(18, 13, 43, 0)');
-    glowCtx.fillStyle = g1;
-    glowCtx.fillRect(0, 0, gw, gh);
+    glowCtx.globalAlpha = auroraAlpha;
+    glowCtx.drawImage(GLOW_STAMPS.auroraPink, ax1 - r1, ay1 - r1, r1 * 2, r1 * 2);
 
+    const r2 = gw * 0.65;
     const ax2 = gw * (0.76 + Math.cos(time * 0.31) * 0.09);
     const ay2 = gh * (0.36 + Math.sin(time * 0.26) * 0.06);
-    const g2 = glowCtx.createRadialGradient(ax2, ay2, 4, ax2, ay2, gw * 0.65);
-    g2.addColorStop(0, `rgba(74, 208, 255, ${0.15 + progress * 0.12})`);
-    g2.addColorStop(0.6, `rgba(130, 108, 255, ${0.08 + progress * 0.06})`);
-    g2.addColorStop(1, 'rgba(18, 13, 43, 0)');
-    glowCtx.fillStyle = g2;
-    glowCtx.fillRect(0, 0, gw, gh);
+    glowCtx.globalAlpha = 0.18 + progress * 0.14;
+    glowCtx.drawImage(GLOW_STAMPS.auroraCyan, ax2 - r2, ay2 - r2, r2 * 2, r2 * 2);
 
-    const g3 = glowCtx.createRadialGradient(gw * 0.5, gh * 0.96, 8, gw * 0.5, gh * 0.96, gw * 0.85);
-    g3.addColorStop(0, `rgba(74, 245, 198, ${0.14 + progress * 0.12})`);
-    g3.addColorStop(0.5, `rgba(255, 92, 168, ${0.09 + progress * 0.1})`);
-    g3.addColorStop(1, 'rgba(18, 13, 43, 0)');
-    glowCtx.fillStyle = g3;
-    glowCtx.fillRect(0, 0, gw, gh);
+    const r3 = gw * 0.85;
+    glowCtx.globalAlpha = 0.18 + progress * 0.14;
+    glowCtx.drawImage(GLOW_STAMPS.auroraMist, gw * 0.5 - r3, gh * 0.96 - r3, r3 * 2, r3 * 2);
 
+    // 2. Pre-baked neon tulip halos
     glowCtx.save();
     glowCtx.globalCompositeOperation = 'screen';
     for (const t of state.tulips) {
@@ -881,32 +931,19 @@
       const hy = (t.tipY - 5) * sy;
       const rad = (16 + t.openAmt * 18 + t.glowBoost * 12) * sx;
 
-      const grad = glowCtx.createRadialGradient(hx, hy, 1, hx, hy, rad);
-      grad.addColorStop(0, t.palette.glow);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       glowCtx.globalAlpha = bloomHalo * 0.52 * pulse;
-      glowCtx.fillStyle = grad;
-      glowCtx.beginPath();
-      glowCtx.arc(hx, hy, rad, 0, Math.PI * 2);
-      glowCtx.fill();
+      glowCtx.drawImage(GLOW_STAMPS.palettes[t.paletteIdx], hx - rad, hy - rad, rad * 2, rad * 2);
     }
 
     if (state.holdAura > 0.02) {
       const fx = state.pointerX * sx;
       const fy = state.pointerY * sy;
       const r = (24 + Math.sin(time * 6) * 4) * sx;
-      const fg = glowCtx.createRadialGradient(fx, fy, 1, fx, fy, r);
-      fg.addColorStop(0, 'rgba(255, 214, 245, 0.55)');
-      fg.addColorStop(0.45, 'rgba(255, 92, 168, 0.28)');
-      fg.addColorStop(0.75, 'rgba(92, 225, 255, 0.14)');
-      fg.addColorStop(1, 'rgba(0, 0, 0, 0)');
       glowCtx.globalAlpha = state.holdAura;
-      glowCtx.fillStyle = fg;
-      glowCtx.beginPath();
-      glowCtx.arc(fx, fy, r, 0, Math.PI * 2);
-      glowCtx.fill();
+      glowCtx.drawImage(GLOW_STAMPS.finger, fx - r, fy - r, r * 2, r * 2);
     }
     glowCtx.restore();
+    glowCtx.globalAlpha = 1;
   }
 
   function renderPixelLayer() {
@@ -918,9 +955,8 @@
 
     const windWave = Math.sin(time * 0.9) * 0.65 + Math.sin(time * 2.1) * 0.25;
 
-    for (const tulip of state.tulips) {
-      drawTulip(pxCtx, tulip, progress, time, windWave);
-    }
+    // Ultra-fast batched 3-layer tulip garden renderer
+    drawTulipGarden(pxCtx, state.tulips, vw, vh, progress, time, windWave);
 
     // Fluttering shed petals
     for (const fp of state.fallingPetals) {
@@ -991,8 +1027,12 @@
   function loop(now) {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
+    state.frameCount++;
     update(dt);
-    renderGlowLayer();
+    // Soft ambient neon glow updates at 30fps (indistinguishable & halves mobile GPU load!)
+    if ((state.frameCount & 1) === 0 || state.holdAura > 0.05) {
+      renderGlowLayer();
+    }
     renderPixelLayer();
     requestAnimationFrame(loop);
   }

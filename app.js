@@ -655,6 +655,7 @@
     hideWhisper();
     Audio.stopHold(true);
     Audio.playReset();
+    Audio.resetBgmTransition();
 
     state.isHolding = false;
     state.pointerActive = false;

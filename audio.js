@@ -1,8 +1,11 @@
-// Dreamy luminous romantic piano BGM + soft music-box Web Audio engine
+// "in the pool" (Chainsaw Man: Reze Arc OST - Kensuke Ushio) inspired dreamy felt-piano BGM + Web Audio engine
 (function () {
-  // Optional: isi path file mp3 lokal (misal 'music.mp3') jika suatu saat ingin pakai rekaman mp3 sendiri.
-  // Jika kosong '', otomatis memutar melodi piano romantis bawaan yang halus & bebas lag.
-  const CUSTOM_BGM_SRC = '';
+  // File MP3 utama ("in the pool" Chainsaw Man: Reze Arc OST)
+  const CUSTOM_BGM_SRC = 'In The Pool Best Part (Edit Version) Chainsawman OST.mp3';
+  const BGM_BASE_VOL = 0.55;
+  const BGM_CLIMAX_VOL = 0.72;
+  const CLIMAX_SEEK_SEC = 60.0; // langsung loncat ke menit 1:00
+  const CLIMAX_TRIGGER_PROGRESS = 0.40; // mulai transisi saat mekar 80%
 
   let ctx = null;
   let muted = false;
@@ -15,6 +18,9 @@
   let bgmStep = 0;
   let bgmNextBarTime = 0;
   let customAudioEl = null;
+  let customFadeRaf = null;
+  let customTargetVol = BGM_BASE_VOL;
+  let climaxTriggered = false;
 
   // Continuous gentle shimmer pad while holding
   let holdOsc1 = null;
@@ -23,74 +29,122 @@
   let holdFilter = null;
   let lastBrushAt = 0;
 
-  // C Major / A Minor luminous pentatonic chimes (100% harmonic with BGM!)
+  // E Major / C# Minor luminous pentatonic chimes (100% harmonic with "in the pool" BGM!)
   const CHIME_SCALE = [
     329.63, // E4
-    392.00, // G4
-    440.00, // A4
+    369.99, // F#4
+    415.30, // G#4
     493.88, // B4
-    587.33, // D5
+    554.37, // C#5
     659.25, // E5
-    783.99, // G5
-    880.00, // A5
+    739.99, // F#5
+    830.61, // G#5
     987.77, // B5
-    1174.66, // D6
+    1108.73, // C#6
   ];
 
-  // Short ~13s romantic viral-TikTok aesthetic progression (Fmaj7 -> G6 -> Em7 -> Am9 @ ~74 BPM)
-  const BEAT = 0.81; // seconds per quarter-note beat (~74 BPM)
-  const BAR_DUR = BEAT * 4; // 3.24s per bar, 4 bars = 12.96s seamless loop
+  // "in the pool" (Chainsaw Man: Reze Arc) inspired spacious felt-piano progression
+  // Key: E Major / C# Minor (Amaj7 -> Emaj7 -> C#m9 -> Badd11 / G#m7), ~70 BPM, 8-bar seamless loop
+  const BEAT = 0.86; // seconds per quarter-note beat (~70 BPM)
+  const BAR_DUR = BEAT * 4; // 3.44s per bar, 8 bars = 27.52s seamless loop
 
   const ROMANTIC_BARS = [
     {
-      // Bar 1: Fmaj7
-      bass: 174.61, // F3
-      pad: [261.63, 329.63], // C4, E4
-      arp: [174.61, 261.63, 329.63, 440.0, 329.63, 261.63, 329.63, 440.0],
-      melody: [
-        { b: 0.0, f: 880.0, d: 1.5 },   // A5
-        { b: 0.75, f: 783.99, d: 1.3 }, // G5
-        { b: 1.5, f: 659.25, d: 1.8 },  // E5
-        { b: 2.5, f: 523.25, d: 1.3 },  // C5
-        { b: 3.25, f: 659.25, d: 1.4 }, // E5
-      ],
-    },
-    {
-      // Bar 2: G6
-      bass: 196.0, // G3
-      pad: [293.66, 392.0], // D4, G4
-      arp: [196.0, 293.66, 329.63, 493.88, 392.0, 293.66, 329.63, 493.88],
-      melody: [
-        { b: 0.0, f: 587.33, d: 1.6 },  // D5
-        { b: 1.0, f: 659.25, d: 1.3 },  // E5
-        { b: 1.75, f: 783.99, d: 1.4 }, // G5
-        { b: 2.5, f: 880.0, d: 1.4 },   // A5
-        { b: 3.25, f: 783.99, d: 1.5 }, // G5
-      ],
-    },
-    {
-      // Bar 3: Em7
-      bass: 164.81, // E3
-      pad: [246.94, 392.0], // B3, G4
-      arp: [164.81, 246.94, 293.66, 392.0, 493.88, 392.0, 293.66, 392.0],
-      melody: [
-        { b: 0.0, f: 987.77, d: 1.5 },  // B5
-        { b: 0.75, f: 880.0, d: 1.3 },  // A5
-        { b: 1.5, f: 783.99, d: 1.8 },  // G5
-        { b: 2.5, f: 659.25, d: 1.4 },  // E5
-        { b: 3.25, f: 587.33, d: 1.5 }, // D5
-      ],
-    },
-    {
-      // Bar 4: Am9
+      // Bar 1: Amaj7 — gentle rising opening motif (E - F# - G# -> B - G# - F#)
       bass: 220.0, // A3
-      pad: [261.63, 392.0], // C4, G4
-      arp: [220.0, 329.63, 392.0, 493.88, 523.25, 493.88, 392.0, 329.63],
+      pad: [277.18, 415.30], // C#4, G#4
+      arp: [220.0, 277.18, 329.63, 415.30, 329.63, 277.18, 329.63, 415.30],
       melody: [
-        { b: 0.0, f: 659.25, d: 1.7 },  // E5
-        { b: 1.0, f: 783.99, d: 1.4 },  // G5
-        { b: 1.75, f: 880.0, d: 1.9 },  // A5
-        { b: 2.75, f: 659.25, d: 2.1 }, // E5 (soft resolve)
+        { b: 0.0, f: 659.25, d: 1.6 },  // E5
+        { b: 0.75, f: 739.99, d: 1.4 }, // F#5
+        { b: 1.5, f: 830.61, d: 1.8 },  // G#5
+        { b: 2.5, f: 987.77, d: 1.4 },  // B5
+        { b: 3.25, f: 830.61, d: 1.5 }, // G#5
+      ],
+    },
+    {
+      // Bar 2: Emaj7 — floating up to C#6 (E - F# - G# - B - C#6 - B)
+      bass: 164.81, // E3
+      pad: [246.94, 311.13], // B3, D#4
+      arp: [164.81, 246.94, 311.13, 415.30, 329.63, 246.94, 311.13, 415.30],
+      melody: [
+        { b: 0.0, f: 739.99, d: 1.4 },  // F#5
+        { b: 0.75, f: 659.25, d: 1.4 }, // E5
+        { b: 1.5, f: 830.61, d: 1.5 },  // G#5
+        { b: 2.25, f: 987.77, d: 1.5 }, // B5
+        { b: 3.0, f: 1108.73, d: 2.2 }, // C#6 (hold)
+      ],
+    },
+    {
+      // Bar 3: C#m9 — melancholic underwater reflection (B - G# - F# - E)
+      bass: 138.59, // C#3
+      pad: [246.94, 329.63], // B3, E4
+      arp: [138.59, 207.65, 246.94, 329.63, 415.30, 329.63, 246.94, 207.65],
+      melody: [
+        { b: 0.25, f: 987.77, d: 1.5 }, // B5
+        { b: 1.0, f: 830.61, d: 1.8 },  // G#5
+        { b: 2.0, f: 739.99, d: 1.5 },  // F#5
+        { b: 2.75, f: 659.25, d: 1.9 }, // E5
+      ],
+    },
+    {
+      // Bar 4: Badd11 -> G#m7 — spacious breath before phrase 2
+      bass: 123.47, // B2
+      pad: [246.94, 369.99], // B3, F#4
+      arp: [123.47, 185.00, 246.94, 329.63, 369.99, 329.63, 246.94, 185.00],
+      melody: [
+        { b: 0.0, f: 554.37, d: 1.7 },  // C#5
+        { b: 1.0, f: 493.88, d: 1.6 },  // B4
+        { b: 2.0, f: 659.25, d: 1.8 },  // E5
+        { b: 3.0, f: 830.61, d: 1.9 },  // G#5
+      ],
+    },
+    {
+      // Bar 5: Amaj7 — delicate upper-register shimmer (E - G# - B - C#6)
+      bass: 220.0, // A3
+      pad: [329.63, 415.30], // E4, G#4
+      arp: [220.0, 277.18, 329.63, 415.30, 493.88, 415.30, 329.63, 277.18],
+      melody: [
+        { b: 0.0, f: 659.25, d: 1.5 },  // E5
+        { b: 0.75, f: 830.61, d: 1.5 }, // G#5
+        { b: 1.5, f: 987.77, d: 1.7 },  // B5
+        { b: 2.5, f: 1108.73, d: 2.1 }, // C#6
+      ],
+    },
+    {
+      // Bar 6: Emaj7 — nostalgic descent (B - G# - F# - E)
+      bass: 164.81, // E3
+      pad: [246.94, 415.30], // B3, G#4
+      arp: [164.81, 246.94, 311.13, 329.63, 415.30, 329.63, 311.13, 246.94],
+      melody: [
+        { b: 0.0, f: 987.77, d: 1.6 },  // B5
+        { b: 1.0, f: 830.61, d: 1.6 },  // G#5
+        { b: 2.0, f: 739.99, d: 1.5 },  // F#5
+        { b: 2.75, f: 659.25, d: 1.9 }, // E5
+      ],
+    },
+    {
+      // Bar 7: Amaj7 -> F#m7 — tender emotional swell
+      bass: 185.00, // F#3
+      pad: [277.18, 329.63], // C#4, E4
+      arp: [185.00, 220.0, 277.18, 329.63, 415.30, 329.63, 277.18, 220.0],
+      melody: [
+        { b: 0.0, f: 554.37, d: 1.5 },  // C#5
+        { b: 0.75, f: 659.25, d: 1.5 }, // E5
+        { b: 1.5, f: 739.99, d: 1.6 },  // F#5
+        { b: 2.5, f: 830.61, d: 1.9 },  // G#5
+      ],
+    },
+    {
+      // Bar 8: G#m7 -> C#m9 — soft suspended pool-water resolve
+      bass: 138.59, // C#3
+      pad: [207.65, 329.63], // G#3, E4
+      arp: [138.59, 207.65, 246.94, 329.63, 369.99, 329.63, 246.94, 207.65],
+      melody: [
+        { b: 0.0, f: 987.77, d: 1.6 },  // B5
+        { b: 1.0, f: 830.61, d: 1.7 },  // G#5
+        { b: 2.0, f: 739.99, d: 1.6 },  // F#5
+        { b: 2.75, f: 659.25, d: 2.4 }, // E5 (soft resolve)
       ],
     },
   ];
@@ -110,20 +164,20 @@
 
       const masterFilter = ctx.createBiquadFilter();
       masterFilter.type = 'lowpass';
-      masterFilter.frequency.setValueAtTime(2400, ctx.currentTime);
+      masterFilter.frequency.setValueAtTime(2100, ctx.currentTime);
 
       const delay = ctx.createDelay(1.0);
-      delay.delayTime.setValueAtTime(0.39, ctx.currentTime);
+      delay.delayTime.setValueAtTime(0.43, ctx.currentTime);
 
       const delayFb = ctx.createGain();
-      delayFb.gain.setValueAtTime(0.32, ctx.currentTime);
+      delayFb.gain.setValueAtTime(0.38, ctx.currentTime);
 
       const delayWet = ctx.createGain();
-      delayWet.gain.setValueAtTime(0.30, ctx.currentTime);
+      delayWet.gain.setValueAtTime(0.36, ctx.currentTime);
 
       const delayFilter = ctx.createBiquadFilter();
       delayFilter.type = 'lowpass';
-      delayFilter.frequency.setValueAtTime(1600, ctx.currentTime);
+      delayFilter.frequency.setValueAtTime(1400, ctx.currentTime);
 
       bgmDelayIn = ctx.createGain();
       bgmDelayIn.gain.setValueAtTime(1.0, ctx.currentTime);
@@ -232,17 +286,160 @@
     }
   }
 
+  function cancelCustomFade() {
+    if (customFadeRaf !== null) {
+      cancelAnimationFrame(customFadeRaf);
+      customFadeRaf = null;
+    }
+  }
+
+  function fadeCustomVolume(toVol, durationMs, onDone) {
+    if (!customAudioEl) {
+      if (onDone) onDone();
+      return;
+    }
+    cancelCustomFade();
+    const fromVol = customAudioEl.volume;
+    const clampedTo = Math.max(0, Math.min(1, toVol));
+    if (durationMs <= 16) {
+      customAudioEl.volume = clampedTo;
+      if (onDone) onDone();
+      return;
+    }
+    const startAt = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startAt) / durationMs);
+      // Smooth sine ease-in-out curve for silky volume transition
+      const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      customAudioEl.volume = Math.max(0, Math.min(1, fromVol + (clampedTo - fromVol) * eased));
+      if (t < 1) {
+        customFadeRaf = requestAnimationFrame(step);
+      } else {
+        customFadeRaf = null;
+        if (onDone) onDone();
+      }
+    };
+    customFadeRaf = requestAnimationFrame(step);
+  }
+
+  function ensureCustomAudio() {
+    if (!customAudioEl && CUSTOM_BGM_SRC) {
+      const domEl = typeof document !== 'undefined' ? document.getElementById('bgmAudio') : null;
+      if (domEl) {
+        customAudioEl = domEl;
+      } else {
+        customAudioEl = new Audio(CUSTOM_BGM_SRC);
+      }
+      customAudioEl.loop = true;
+      customAudioEl.preload = 'auto';
+      customAudioEl.playsInline = true;
+    }
+    return customAudioEl;
+  }
+
+  function seekCustomAudio(targetSec) {
+    if (!customAudioEl) return;
+    const applySeek = () => {
+      try {
+        const maxSec = Number.isFinite(customAudioEl.duration) && customAudioEl.duration > 0
+          ? Math.max(0, customAudioEl.duration - 0.5)
+          : targetSec;
+        customAudioEl.currentTime = Math.min(targetSec, maxSec);
+      } catch (_) {}
+    };
+    if (customAudioEl.readyState >= 1) {
+      applySeek();
+    } else {
+      customAudioEl.addEventListener('loadedmetadata', applySeek, { once: true });
+    }
+  }
+
+  // Smoothly dip volume -> jump straight to 1:00 from anywhere -> swell volume back up!
+  function transitionToClimax() {
+    if (climaxTriggered) return;
+    climaxTriggered = true;
+    customTargetVol = BGM_CLIMAX_VOL;
+
+    if (!CUSTOM_BGM_SRC) return;
+    const el = ensureCustomAudio();
+    if (!el) return;
+
+    if (muted || el.paused) {
+      seekCustomAudio(CLIMAX_SEEK_SEC);
+      return;
+    }
+
+    // 1. Turunkan volume secara halus (420ms)
+    fadeCustomVolume(0.02, 420, () => {
+      if (muted) return;
+      // 2. Lompat langsung ke menit 1:00 (60.0s) dari posisi mana pun
+      seekCustomAudio(CLIMAX_SEEK_SEC);
+      // 3. Naikkan kembali volume secara halus (780ms)
+      fadeCustomVolume(BGM_CLIMAX_VOL, 780);
+    });
+  }
+
+  function resetBgmTransition() {
+    climaxTriggered = false;
+    customTargetVol = BGM_BASE_VOL;
+    if (!customAudioEl) return;
+
+    if (muted || customAudioEl.paused) {
+      seekCustomAudio(0);
+      return;
+    }
+
+    fadeCustomVolume(0.02, 260, () => {
+      if (muted) return;
+      seekCustomAudio(0);
+      fadeCustomVolume(BGM_BASE_VOL, 520);
+    });
+  }
+
+  let autoplayUnlockBound = false;
+
+  function bindAutoplayUnlock() {
+    if (autoplayUnlockBound || typeof window === 'undefined') return;
+    autoplayUnlockBound = true;
+    const unlock = () => {
+      autoplayUnlockBound = false;
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('touchstart', unlock, true);
+      window.removeEventListener('click', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+      if (!muted) startBgm();
+    };
+    window.addEventListener('pointerdown', unlock, true);
+    window.addEventListener('touchstart', unlock, true);
+    window.addEventListener('click', unlock, true);
+    window.addEventListener('keydown', unlock, true);
+  }
+
   function startBgm() {
     if (muted) return;
 
-    // Optional custom mp3 support if user configures CUSTOM_BGM_SRC later
+    // Play local MP3 BGM with smooth fade-in
     if (CUSTOM_BGM_SRC) {
-      if (!customAudioEl) {
-        customAudioEl = new Audio(CUSTOM_BGM_SRC);
-        customAudioEl.loop = true;
-        customAudioEl.volume = 0.45;
+      const el = ensureCustomAudio();
+      bgmRunning = true;
+      if (el.paused) {
+        el.volume = Math.min(el.volume, 0.02);
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              if (!muted) fadeCustomVolume(customTargetVol, 850);
+            })
+            .catch(() => {
+              // Browser autoplay policy blocked initial play -> auto-start on first gesture anywhere
+              bindAutoplayUnlock();
+            });
+        } else {
+          fadeCustomVolume(customTargetVol, 850);
+        }
+      } else if (customFadeRaf === null && Math.abs(el.volume - customTargetVol) > 0.02) {
+        fadeCustomVolume(customTargetVol, 500);
       }
-      customAudioEl.play().catch(() => {});
       return;
     }
 
@@ -266,7 +463,14 @@
 
   function pauseBgm(immediate = false) {
     if (customAudioEl) {
-      customAudioEl.pause();
+      if (immediate) {
+        cancelCustomFade();
+        customAudioEl.pause();
+      } else if (!customAudioEl.paused) {
+        fadeCustomVolume(0.001, 320, () => {
+          if (customAudioEl) customAudioEl.pause();
+        });
+      }
     }
     if (!ctx || !bgmMasterGain) return;
     const now = ctx.currentTime;
@@ -280,10 +484,14 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         pauseBgm(true);
-      } else if (bgmRunning && !muted && ctx) {
-        ctx.resume().catch(() => {});
-        bgmNextBarTime = ctx.currentTime + 0.12;
-        startBgm();
+      } else if (bgmRunning && !muted) {
+        if (CUSTOM_BGM_SRC) {
+          startBgm();
+        } else if (ctx) {
+          ctx.resume().catch(() => {});
+          bgmNextBarTime = ctx.currentTime + 0.12;
+          startBgm();
+        }
       }
     });
   }
@@ -338,13 +546,13 @@
     holdFilter = ac.createBiquadFilter();
     holdGain = ac.createGain();
 
-    // Subtle C-major harmonic shimmer layered gently underneath the romantic BGM
-    const baseFreq = 261.63; // C4
+    // Subtle E-major / C#-minor harmonic shimmer layered gently underneath the BGM
+    const baseFreq = 329.63; // E4
     holdOsc1.type = 'sine';
     holdOsc1.frequency.setValueAtTime(baseFreq, now);
 
     holdOsc2.type = 'sine';
-    holdOsc2.frequency.setValueAtTime(392.0, now); // G4
+    holdOsc2.frequency.setValueAtTime(493.88, now); // B4
 
     holdFilter.type = 'lowpass';
     holdFilter.frequency.setValueAtTime(460 + progress * 700, now);
@@ -362,6 +570,9 @@
   }
 
   function updateHold(progress = 0) {
+    if (progress >= CLIMAX_TRIGGER_PROGRESS && !climaxTriggered) {
+      transitionToClimax();
+    }
     if (muted || !ctx || !holdFilter) return;
     const now = ctx.currentTime;
     holdFilter.frequency.setTargetAtTime(460 + progress * 850, now, 0.12);
@@ -402,27 +613,29 @@
   }
 
   function playFullGardenChord() {
-    const chord = [523.25, 659.25, 783.99, 987.77, 1046.5];
+    // Luminous Emaj9 bloom chord (E4, G#4, B4, D#5, F#5)
+    const chord = [329.63, 415.30, 493.88, 622.25, 739.99];
     chord.forEach((f, i) => {
       playChime(f, 1.35, 0.048, i * 0.09);
     });
   }
 
   function playShedPhoto() {
-    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    // E major pentatonic sparkle (C#5, E5, G#5, B5, E6)
+    const notes = [554.37, 659.25, 830.61, 987.77, 1318.51];
     notes.forEach((f, i) => {
       playChime(f, 0.85, 0.045, i * 0.048);
     });
   }
 
   function playPhotoOpen() {
-    playChime(783.99, 0.45, 0.042, 0);
-    playChime(1174.66, 0.55, 0.035, 0.05);
+    playChime(659.25, 0.45, 0.042, 0);
+    playChime(987.77, 0.55, 0.035, 0.05);
   }
 
   function playReset() {
-    playChime(587.33, 0.25, 0.036, 0);
-    playChime(440.0, 0.35, 0.036, 0.08);
+    playChime(554.37, 0.25, 0.036, 0);
+    playChime(415.30, 0.35, 0.036, 0.08);
   }
 
   function toggleMute() {
@@ -437,9 +650,30 @@
     return muted;
   }
 
+  // Attempt immediate autoplay as soon as the page opens (and again once audio metadata is ready)
+  if (typeof document !== 'undefined') {
+    const kickAutoplay = () => {
+      if (muted) return;
+      startBgm();
+      const el = ensureCustomAudio();
+      if (el && el.paused) {
+        el.addEventListener('canplay', () => {
+          if (!muted && el.paused) startBgm();
+        }, { once: true });
+      }
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', kickAutoplay, { once: true });
+    } else {
+      kickAutoplay();
+    }
+  }
+
   window.NeonAudio = {
     startBgm,
     pauseBgm,
+    transitionToClimax,
+    resetBgmTransition,
     startHold,
     updateHold,
     stopHold,

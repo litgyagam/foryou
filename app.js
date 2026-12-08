@@ -582,6 +582,9 @@
     state.startedGrowing = false;
     state.hasInteracted = true;
 
+    // Start dreamy romantic BGM smoothly on first touch (mobile browser autoplay-safe!)
+    Audio.startBgm();
+
     // While not yet fully bloomed, holding anywhere immediately grows smoothly!
     if (state.progress < 0.999) {
       startHoldGrowth();
